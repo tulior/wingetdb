@@ -1,0 +1,186 @@
+name: Build winget pages
+
+on:
+  schedule:
+    - cron: '37 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  PAGES_URL: https://tulior.github.io/wingetdb
+  UPSTREAM_REPO: https://github.com/microsoft/winget-pkgs.git
+  PROFILE_WORKFLOW: "0"
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      should_deploy: ${{ steps.plan.outputs.should_deploy }}
+      upstream_sha: ${{ steps.plan.outputs.upstream_sha }}
+    steps:
+      - name: Decide whether deployment is needed
+        id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "::group::Resolve upstream and compare deployed metadata"
+          start="$(date +%s)"
+
+          upstream_sha="$(git ls-remote --heads "$UPSTREAM_REPO" master | awk '{print $1}')"
+          if [ -z "$upstream_sha" ]; then
+            echo "::error::Unable to resolve microsoft/winget-pkgs master"
+            exit 1
+          fi
+
+          deployed_upstream="$(curl -fsSL --max-time 10 "$PAGES_URL/build/upstream-sha.txt" 2>/dev/null || true)"
+          deployed_repo="$(curl -fsSL --max-time 10 "$PAGES_URL/build/repo-sha.txt" 2>/dev/null || true)"
+
+          echo "current upstream:  $upstream_sha"
+          echo "deployed upstream: ${deployed_upstream:-<missing>}"
+          echo "current repo:      $GITHUB_SHA"
+          echo "deployed repo:     ${deployed_repo:-<missing>}"
+
+          echo "upstream_sha=$upstream_sha" >> "$GITHUB_OUTPUT"
+
+          if [ "$deployed_upstream" = "$upstream_sha" ] && [ "$deployed_repo" = "$GITHUB_SHA" ]; then
+            echo "No upstream or generator repo change since the last successful deployment."
+            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "A fresh Pages artifact is needed."
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+          fi
+
+          echo "Planned in $(( $(date +%s) - start ))s"
+          echo "::endgroup::"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.should_deploy == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      upstream_sha: ${{ needs.plan.outputs.upstream_sha }}
+    env:
+      UPSTREAM_SHA: ${{ needs.plan.outputs.upstream_sha }}
+    steps:
+      - name: Checkout wingetdb
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Fetch winget-pkgs locale manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "::group::Fetch winget-pkgs locale manifests"
+          start="$(date +%s)"
+
+          rm -rf winget-pkgs
+          git init --initial-branch=main winget-pkgs
+          git -C winget-pkgs remote add origin "$UPSTREAM_REPO"
+          git -C winget-pkgs config advice.detachedHead false
+
+          git -C winget-pkgs sparse-checkout init --no-cone
+          printf '/manifests/**/*.locale.*.yaml\n' | git -C winget-pkgs sparse-checkout set --stdin
+
+          git -C winget-pkgs fetch --depth=500 --filter=blob:none --no-tags origin "$UPSTREAM_SHA"
+          git -C winget-pkgs checkout --detach FETCH_HEAD
+
+          actual_sha="$(git -C winget-pkgs rev-parse HEAD)"
+          if [ "$actual_sha" != "$UPSTREAM_SHA" ]; then
+            echo "::error::Fetched $actual_sha, expected $UPSTREAM_SHA"
+            exit 1
+          fi
+
+          echo "Fetched in $(( $(date +%s) - start ))s"
+
+          if [ "${PROFILE_WORKFLOW:-0}" = "1" ]; then
+            du -sh winget-pkgs || true
+            du -sh winget-pkgs/.git || true
+            du -sh winget-pkgs/manifests || true
+            find winget-pkgs/manifests -type f | wc -l | xargs echo "locale files:"
+            git -C winget-pkgs count-objects -vH || true
+          fi
+
+          echo "::endgroup::"
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build generator
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "::group::Build Go generator"
+          start="$(date +%s)"
+          go build -mod=readonly -o wingetgen ./cmd/generator
+          echo "Built in $(( $(date +%s) - start ))s"
+          echo "::endgroup::"
+
+      - name: Generate site
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "::group::Generate static site"
+          start="$(date +%s)"
+
+          rm -rf ./site
+          ./wingetgen --source=winget-pkgs --out=./site --limit=0
+
+          file_count="$(find ./site -type f | wc -l | tr -d ' ')"
+          if [ "$file_count" = "0" ]; then
+            echo "::error::Generator produced no site files"
+            exit 1
+          fi
+
+          mkdir -p ./site/build
+          printf '%s\n' "$UPSTREAM_SHA" > ./site/build/upstream-sha.txt
+          printf '%s\n' "$GITHUB_SHA" > ./site/build/repo-sha.txt
+
+          echo "Generated in $(( $(date +%s) - start ))s"
+          echo "::endgroup::"
+
+      - name: Inspect generated site
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "::group::Generated site stats"
+          find ./site -type f | wc -l | xargs echo "files:"
+          du -sh ./site
+          tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner -cf - -C ./site . | sha256sum | awk '{print "site sha256: "$1}'
+          echo "::endgroup::"
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: ./site
+
+  deploy:
+    needs: build
+    if: needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

@@ -1,0 +1,8 @@
+# Binaries
+/wingetgen
+/site/
+/winget-pkgs/
+*.exe
+# OS
+.DS_Store
+Thumbs.db
