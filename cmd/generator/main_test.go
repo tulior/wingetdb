@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -91,9 +92,9 @@ func TestLoadGitTimestampsUsesLatestCommitTouchingSelectedLocale(t *testing.T) {
 		missingRelativePath,
 	})
 
-	relativePath, ok := normalizeGitPath(repo, manifestPath)
-	if !ok {
-		t.Fatalf("normalizeGitPath(%q) failed", manifestPath)
+	relativePath := manifestRelPath(repo, manifestPath)
+	if relativePath == "" {
+		t.Fatalf("manifestRelPath(%q) failed", manifestPath)
 	}
 
 	gotTimestamp, err := time.Parse(time.RFC3339, timestamps[relativePath])
@@ -109,6 +110,128 @@ func TestLoadGitTimestampsUsesLatestCommitTouchingSelectedLocale(t *testing.T) {
 	}
 	if stats.resolved != 1 || stats.missing != 1 {
 		t.Fatalf("stats = %+v, want resolved=1 missing=1", stats)
+	}
+}
+
+func TestProcessPackageMissingTimestampRendersUnknown(t *testing.T) {
+	generatedAt := "2026-05-18T22:36:18Z"
+	job := packageJob{
+		id: "Foo.Foo",
+		versions: []versionDir{
+			{
+				name: "1.0",
+				localePath: filepath.FromSlash(
+					"manifests/x/Foo/Foo/1.0/Foo.Foo.locale.en-US.yaml",
+				),
+				manifest: localeManifest{
+					PackageIdentifier: "Foo.Foo",
+					PackageName:       "Foo",
+					ShortDescription:  "Foo package.",
+				},
+			},
+		},
+	}
+
+	page, ok := processPackage(job, generatedAt, displayTimestamp(generatedAt))
+	if !ok {
+		t.Fatalf("processPackage returned ok=false")
+	}
+	if page.UpdatedAt != "" || page.UpdatedAtDisplay != "" {
+		t.Fatalf("page update timestamp = %q/%q, want empty", page.UpdatedAt, page.UpdatedAtDisplay)
+	}
+	if len(page.History) != 1 {
+		t.Fatalf("history rows = %d, want 1", len(page.History))
+	}
+	if page.History[0].UpdatedAt != "" || page.History[0].UpdatedAtDisplay != "" {
+		t.Fatalf("history update timestamp = %q/%q, want empty", page.History[0].UpdatedAt, page.History[0].UpdatedAtDisplay)
+	}
+
+	out := t.TempDir()
+	if err := writePackagePage(out, page); err != nil {
+		t.Fatalf("write package page: %v", err)
+	}
+	html, err := os.ReadFile(filepath.Join(out, "pkg", "Foo.Foo", "index.html"))
+	if err != nil {
+		t.Fatalf("read package page: %v", err)
+	}
+	content := string(html)
+	if !strings.Contains(content, "<dd>Unknown</dd>") {
+		t.Fatalf("package details did not render Unknown for missing timestamp")
+	}
+	if !strings.Contains(content, "<td>Unknown</td>") {
+		t.Fatalf("version history did not render Unknown for missing timestamp")
+	}
+	if strings.Contains(content, `datetime=""`) {
+		t.Fatalf("package page rendered an empty datetime attribute")
+	}
+}
+
+func TestParseGitTimestampLogOnlyAssignsExactWantedPath(t *testing.T) {
+	postgresPath := "manifests/p/PostgreSQL/PostgreSQL/18/18.3-3/PostgreSQL.PostgreSQL.18.locale.en-US.yaml"
+	output := `@@@2026-05-18T19:34:17+00:00
+
+manifests/a/A/A/1.0/A.A.locale.en-US.yaml
+
+@@@2026-01-01T10:00:00+00:00
+
+manifests/p/PostgreSQL/PostgreSQL/18/18.3-3/PostgreSQL.PostgreSQL.18.locale.en-US.yaml
+`
+
+	timestamps := parseGitTimestampLog("", output, map[string]struct{}{
+		postgresPath: struct{}{},
+	})
+
+	if len(timestamps) != 1 {
+		t.Fatalf("timestamps = %v, want one PostgreSQL timestamp", timestamps)
+	}
+	if got := timestamps[postgresPath]; got != "2026-01-01T10:00:00+00:00" {
+		t.Fatalf("PostgreSQL timestamp = %q, want 2026-01-01T10:00:00+00:00", got)
+	}
+	if _, exists := timestamps["manifests/a/A/A/1.0/A.A.locale.en-US.yaml"]; exists {
+		t.Fatalf("non-wanted path unexpectedly received a timestamp")
+	}
+}
+
+func TestParseGitTimestampLogSkipsShallowBoundaryCommit(t *testing.T) {
+	postgresPath := "manifests/p/PostgreSQL/PostgreSQL/18/18.3-3/PostgreSQL.PostgreSQL.18.locale.en-US.yaml"
+	shallowCommit := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	output := `@@@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 2026-05-18T19:34:17+00:00
+
+manifests/p/PostgreSQL/PostgreSQL/18/18.3-3/PostgreSQL.PostgreSQL.18.locale.en-US.yaml
+`
+
+	timestamps := parseGitTimestampLogSkipping("", output, map[string]struct{}{
+		postgresPath: struct{}{},
+	}, map[string]struct{}{
+		shallowCommit: struct{}{},
+	})
+
+	if len(timestamps) != 0 {
+		t.Fatalf("timestamps = %v, want none from shallow boundary commit", timestamps)
+	}
+}
+
+func TestManifestRelPathNormalizesSourcePaths(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "winget-pkgs")
+	want := "manifests/p/PostgreSQL/PostgreSQL/18/18.3-3/PostgreSQL.PostgreSQL.18.locale.en-US.yaml"
+
+	tests := []string{
+		filepath.Join(source, filepath.FromSlash(want)),
+		filepath.Join(filepath.Base(source), filepath.FromSlash(want)),
+		".\\" + strings.ReplaceAll(want, "/", "\\"),
+	}
+
+	for _, testPath := range tests {
+		got := manifestRelPath(source, testPath)
+		if got != want {
+			t.Fatalf("manifestRelPath(%q) = %q, want %q", testPath, got, want)
+		}
+		if strings.Contains(got, "\\") {
+			t.Fatalf("manifestRelPath(%q) contains backslashes: %q", testPath, got)
+		}
+		if strings.HasPrefix(got, "winget-pkgs/") {
+			t.Fatalf("manifestRelPath(%q) kept source prefix: %q", testPath, got)
+		}
 	}
 }
 

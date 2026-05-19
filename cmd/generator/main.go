@@ -44,6 +44,7 @@ const (
 	previewImagePath         = "og-image.png"
 	previewImageURL          = baseURL + "/assets/" + previewImagePath
 	faviconPath              = "favicon.ico"
+	debugTimestampSamplePath = "manifests/p/PostgreSQL/PostgreSQL/18/18.3-3/PostgreSQL.PostgreSQL.18.locale.en-US.yaml"
 )
 
 type localeManifest struct {
@@ -185,8 +186,10 @@ type generatorStats struct {
 }
 
 type timestampStats struct {
-	resolved int
-	missing  int
+	wanted            int
+	resolved          int
+	missing           int
+	shallowBoundaries int
 }
 
 //go:embed templates/package.html templates/index.html assets/favicon.ico assets/og-image.png static/app.css static/app.js static/search.js
@@ -213,6 +216,7 @@ func run() error {
 	workers := flag.Int("workers", runtime.GOMAXPROCS(0), "number of package workers")
 	cpuProfile := flag.String("cpuprofile", "", "write CPU profile to path")
 	memProfile := flag.String("memprofile", "", "write heap profile to path")
+	debugTimestamps := flag.Bool("debug-timestamps", false, "print Git timestamp resolver diagnostics")
 	flag.Parse()
 
 	if *workers <= 0 {
@@ -231,7 +235,7 @@ func run() error {
 	}
 
 	stats := &generatorStats{}
-	jobs := collectPackageJobs(*source, *limit, stats)
+	jobs := collectPackageJobsWithTimestampDebug(*source, *limit, stats, *debugTimestamps || os.Getenv("PROFILE_WORKFLOW") == "1")
 	generatedAt := time.Now().UTC().Format(time.RFC3339)
 	generatedAtDisplay := displayTimestamp(generatedAt)
 	pages := processJobs(jobs, generatedAt, generatedAtDisplay, *workers, stats)
@@ -352,22 +356,31 @@ func printStats(stats *generatorStats, duration time.Duration) {
 }
 
 func collectPackageJobs(source string, limit int, stats *generatorStats) []packageJob {
+	return collectPackageJobsWithTimestampDebug(source, limit, stats, false)
+}
+
+func collectPackageJobsWithTimestampDebug(source string, limit int, stats *generatorStats, debugTimestamps bool) []packageJob {
 	selectedLocales := discoverSelectedLocales(source, stats)
 	selectedPaths := make([]string, 0, len(selectedLocales))
 	for _, selected := range selectedLocales {
 		selectedPaths = append(selectedPaths, selected.localePath)
 	}
 
-	timestamps, timestampStats := loadGitTimestamps(source, selectedPaths)
+	timestamps, timestampStats := loadGitTimestampsWithDebug(source, selectedPaths, debugTimestamps)
 	stats.timestampsResolved.Store(int64(timestampStats.resolved))
 	stats.timestampsMissing.Store(int64(timestampStats.missing))
 
 	groups := make(map[string][]versionDir)
 	for _, selected := range selectedLocales {
-		relativePath, ok := normalizeGitPath(source, selected.localePath)
-		if ok {
-			selected.updatedAt = timestamps[relativePath]
-			selected.updatedAtDisplay = displayTimestamp(selected.updatedAt)
+		relativePath := manifestRelPath(source, selected.localePath)
+		if relativePath != "" {
+			if updatedAt, ok := timestamps[relativePath]; ok && updatedAt != "" {
+				selected.updatedAt = updatedAt
+				selected.updatedAtDisplay = displayTimestamp(updatedAt)
+			} else {
+				selected.updatedAt = ""
+				selected.updatedAtDisplay = ""
+			}
 		}
 
 		manifest, ok := readLocaleManifest(selected.localePath)
@@ -499,62 +512,138 @@ func packageIDFromLocaleFilename(path string) string {
 }
 
 func loadGitTimestamps(source string, selectedLocalePaths []string) (map[string]string, timestampStats) {
-	timestamps := make(map[string]string)
-	wanted := make(map[string]struct{}, len(selectedLocalePaths))
+	return loadGitTimestampsWithDebug(source, selectedLocalePaths, false)
+}
 
+func loadGitTimestampsWithDebug(source string, selectedLocalePaths []string, debug bool) (map[string]string, timestampStats) {
+	timestamps := make(map[string]string)
+	wanted := buildWantedTimestampPaths(source, selectedLocalePaths)
+	stats := timestampStats{wanted: len(wanted), missing: len(wanted)}
+	shallowCommits := loadShallowCommits(source)
+	stats.shallowBoundaries = len(shallowCommits)
+	if len(wanted) == 0 || !isGitWorktree(source) {
+		if debug {
+			printTimestampDebug(source, wanted, timestamps, stats, shallowCommits)
+		}
+		return timestamps, stats
+	}
+
+	args := gitTimestampLogArgs(source, shallowCommits)
+	output, err := exec.Command("git", args...).Output()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "wingetgen: warning: git timestamp log failed for %q: %v\n", source, err)
+		if debug {
+			printTimestampDebug(source, wanted, timestamps, stats, shallowCommits)
+		}
+		return timestamps, stats
+	}
+
+	timestamps = parseGitTimestampLogSkipping(source, string(output), wanted, shallowCommits)
+	stats.resolved = len(timestamps)
+	stats.missing = len(wanted) - stats.resolved
+	if debug {
+		printTimestampDebug(source, wanted, timestamps, stats, shallowCommits)
+	}
+	return timestamps, stats
+}
+
+func buildWantedTimestampPaths(source string, selectedLocalePaths []string) map[string]struct{} {
+	wanted := make(map[string]struct{}, len(selectedLocalePaths))
 	for _, path := range selectedLocalePaths {
-		relativePath, ok := normalizeGitPath(source, path)
-		if ok {
+		relativePath := manifestRelPath(source, path)
+		if relativePath != "" {
 			wanted[relativePath] = struct{}{}
 		}
 	}
+	return wanted
+}
 
-	stats := timestampStats{missing: len(wanted)}
-	if len(wanted) == 0 || !isGitWorktree(source) {
-		return timestamps, stats
-	}
+func parseGitTimestampLog(source, output string, wanted map[string]struct{}) map[string]string {
+	return parseGitTimestampLogSkipping(source, output, wanted, nil)
+}
 
-	output, err := exec.Command("git", "-C", source, "log", "--format=@@@%cI", "--name-only", "--", "manifests").Output()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "wingetgen: warning: git timestamp log failed for %q: %v\n", source, err)
-		return timestamps, stats
+func parseGitTimestampLogSkipping(source, output string, wanted, skippedCommits map[string]struct{}) map[string]string {
+	timestamps := make(map[string]string)
+	if len(wanted) == 0 {
+		return timestamps
 	}
 
 	currentTimestamp := ""
-	for _, rawLine := range strings.Split(string(output), "\n") {
-		line := filepath.ToSlash(strings.TrimSpace(rawLine))
+	skipCurrentCommit := false
+	for _, rawLine := range strings.Split(output, "\n") {
+		line := strings.TrimSpace(rawLine)
 		if line == "" {
 			continue
 		}
 		if strings.HasPrefix(line, "@@@") {
-			currentTimestamp = strings.TrimPrefix(line, "@@@")
+			currentTimestamp, skipCurrentCommit = parseGitTimestampHeader(line, skippedCommits)
 			continue
 		}
-		if currentTimestamp == "" {
-			continue
-		}
-		if _, ok := wanted[line]; !ok {
-			continue
-		}
-		if _, exists := timestamps[line]; exists {
+		if currentTimestamp == "" || skipCurrentCommit {
 			continue
 		}
 
-		timestamps[line] = currentTimestamp
+		relativePath := manifestRelPath(source, line)
+		if _, ok := wanted[relativePath]; !ok {
+			continue
+		}
+		if _, exists := timestamps[relativePath]; exists {
+			continue
+		}
+
+		timestamps[relativePath] = currentTimestamp
 		if len(timestamps) == len(wanted) {
 			break
 		}
 	}
 
-	stats.resolved = len(timestamps)
-	stats.missing = len(wanted) - stats.resolved
-	return timestamps, stats
+	return timestamps
 }
 
-func normalizeGitPath(source, path string) (string, bool) {
+func parseGitTimestampHeader(line string, skippedCommits map[string]struct{}) (string, bool) {
+	header := strings.TrimSpace(strings.TrimPrefix(line, "@@@"))
+	fields := strings.Fields(header)
+	if len(fields) >= 2 {
+		if _, skip := skippedCommits[fields[0]]; skip {
+			return fields[1], true
+		}
+		return fields[1], false
+	}
+	return header, false
+}
+
+func gitTimestampLogArgs(source string, shallowCommits map[string]struct{}) []string {
+	args := []string{"-C", source, "log", "--format=@@@%H %cI", "--name-only"}
+	if len(shallowCommits) > 0 {
+		args = append(args, "HEAD", "--not")
+		for _, commit := range sortedMapKeys(shallowCommits) {
+			args = append(args, commit)
+		}
+	}
+	return append(args, "--", "manifests")
+}
+
+func sortedMapKeys(values map[string]struct{}) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func manifestRelPath(source, path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return ""
+	}
+	if source == "" {
+		return normalizeManifestRelPath(path)
+	}
+
 	absSource, err := filepath.Abs(source)
 	if err != nil {
-		return "", false
+		return normalizeManifestRelPath(path)
 	}
 
 	var absPath string
@@ -569,15 +658,119 @@ func normalizeGitPath(source, path string) (string, bool) {
 		}
 	}
 
-	absPath, err = filepath.Abs(absPath)
+	if absPath != "" {
+		absPath, err = filepath.Abs(absPath)
+		if err == nil {
+			relativePath, err := filepath.Rel(absSource, absPath)
+			if err == nil && relativePath != "." && relativePath != ".." && !strings.HasPrefix(relativePath, ".."+string(filepath.Separator)) {
+				return normalizeManifestRelPath(relativePath)
+			}
+		}
+	}
+	return normalizeManifestRelPath(path)
+}
+
+func normalizeManifestRelPath(path string) string {
+	normalized := strings.ReplaceAll(filepath.ToSlash(strings.TrimSpace(path)), "\\", "/")
+	for strings.HasPrefix(normalized, "./") {
+		normalized = strings.TrimPrefix(normalized, "./")
+	}
+	if strings.HasPrefix(normalized, "manifests/") {
+		return normalized
+	}
+	if idx := strings.Index(normalized, "/manifests/"); idx >= 0 {
+		return normalized[idx+1:]
+	}
+	return normalized
+}
+
+func printTimestampDebug(source string, wanted map[string]struct{}, timestamps map[string]string, stats timestampStats, shallowCommits map[string]struct{}) {
+	fmt.Fprintf(
+		os.Stderr,
+		"wingetgen: timestamp_debug wanted=%d resolved=%d missing=%d shallow_boundary_commits=%d\n",
+		stats.wanted,
+		stats.resolved,
+		stats.missing,
+		stats.shallowBoundaries,
+	)
+
+	missing := make([]string, 0, stats.missing)
+	for path := range wanted {
+		if _, ok := timestamps[path]; !ok {
+			missing = append(missing, path)
+		}
+	}
+	sort.Strings(missing)
+	for i := 0; i < len(missing) && i < 5; i++ {
+		fmt.Fprintf(os.Stderr, "wingetgen: timestamp_debug missing[%d]=%s\n", i, missing[i])
+	}
+
+	if _, ok := wanted[debugTimestampSamplePath]; ok {
+		if timestamp, resolved := timestamps[debugTimestampSamplePath]; resolved {
+			fmt.Fprintf(os.Stderr, "wingetgen: timestamp_debug sample=%s resolved=true timestamp=%s\n", debugTimestampSamplePath, timestamp)
+		} else {
+			fmt.Fprintf(os.Stderr, "wingetgen: timestamp_debug sample=%s resolved=false\n", debugTimestampSamplePath)
+		}
+		printTimestampGitLogDebug(source, "sample", []string{"-C", source, "log", "-1", "--format=%cI %s", "--", debugTimestampSamplePath})
+		printTimestampGitLogDebug(source, "sample_trusted", trustedGitLogDebugArgs(source, shallowCommits, debugTimestampSamplePath))
+	}
+	printTimestampGitLogDebug(source, "fetch_head", []string{"-C", source, "log", "-1", "--format=%cI %s", "FETCH_HEAD"})
+}
+
+func trustedGitLogDebugArgs(source string, shallowCommits map[string]struct{}, path string) []string {
+	args := []string{"-C", source, "log", "-1", "--format=%cI %s"}
+	if len(shallowCommits) > 0 {
+		args = append(args, "HEAD", "--not")
+		for _, commit := range sortedMapKeys(shallowCommits) {
+			args = append(args, commit)
+		}
+	}
+	return append(args, "--", path)
+}
+
+func printTimestampGitLogDebug(source, label string, args []string) {
+	if !isGitWorktree(source) {
+		return
+	}
+	output, err := exec.Command("git", args...).CombinedOutput()
+	text := strings.TrimSpace(string(output))
+	if text == "" {
+		text = "(no output)"
+	}
 	if err != nil {
-		return "", false
+		fmt.Fprintf(os.Stderr, "wingetgen: timestamp_debug git_%s_error=%v output=%q\n", label, err, text)
+		return
 	}
-	relativePath, err := filepath.Rel(absSource, absPath)
-	if err != nil || relativePath == "." || relativePath == ".." || strings.HasPrefix(relativePath, ".."+string(filepath.Separator)) {
-		return "", false
+	fmt.Fprintf(os.Stderr, "wingetgen: timestamp_debug git_%s=%q\n", label, text)
+}
+
+func loadShallowCommits(source string) map[string]struct{} {
+	output, err := exec.Command("git", "-C", source, "rev-parse", "--is-shallow-repository").Output()
+	if err != nil || strings.TrimSpace(string(output)) != "true" {
+		return nil
 	}
-	return filepath.ToSlash(relativePath), true
+
+	output, err = exec.Command("git", "-C", source, "rev-parse", "--git-path", "shallow").Output()
+	if err != nil {
+		return nil
+	}
+	shallowPath := strings.TrimSpace(string(output))
+	if shallowPath == "" {
+		return nil
+	}
+	if !filepath.IsAbs(shallowPath) {
+		shallowPath = filepath.Join(source, shallowPath)
+	}
+
+	data, err := os.ReadFile(shallowPath)
+	if err != nil {
+		return nil
+	}
+	commits := make(map[string]struct{})
+	for _, commit := range strings.Fields(string(data)) {
+		commits[commit] = struct{}{}
+	}
+	return commits
 }
 
 func isGitWorktree(source string) bool {
