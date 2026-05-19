@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PAGES_URL: https://tulior.github.io/wingetdb
+  PAGES_URL: https://winget.tulio.org
   UPSTREAM_REPO: https://github.com/microsoft/winget-pkgs.git
   PROFILE_WORKFLOW: "0"
 

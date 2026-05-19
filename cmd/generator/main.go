@@ -27,7 +27,13 @@ import (
 )
 
 const (
-	baseURL                  = "https://tulior.github.io/wingetdb"
+	siteName                 = "wingetdb"
+	siteDomain               = "winget.tulio.org"
+	baseURL                  = "https://" + siteDomain
+	sourceRepoURL            = "https://github.com/tulior/wingetdb"
+	upstreamRepoURL          = "https://github.com/microsoft/winget-pkgs"
+	authorName               = "Túlio Ribeiro"
+	authorURL                = "https://tulio.org/"
 	enUSLocaleManifestSuffix = ".locale.en-US.yaml"
 	localeManifestSuffix     = ".yaml"
 	localeManifestMarker     = ".locale."
@@ -36,7 +42,7 @@ const (
 	packageTemplateName      = "package.html"
 	indexTemplateName        = "index.html"
 	previewImagePath         = "og-image.png"
-	previewImageURL          = baseURL + "/" + previewImagePath
+	previewImageURL          = baseURL + "/assets/" + previewImagePath
 	faviconPath              = "favicon.ico"
 )
 
@@ -81,6 +87,13 @@ type versionEntry struct {
 }
 
 type pageData struct {
+	AssetBase          string
+	SiteName           string
+	CanonicalURL       string
+	SourceRepoURL      string
+	UpstreamRepoURL    string
+	AuthorName         string
+	AuthorURL          string
 	ID                 string
 	PathID             string
 	Initial            string
@@ -104,7 +117,6 @@ type pageData struct {
 	GeneratedAtDisplay string
 	MetaDescription    string
 	JSONLD             template.JS
-	PageURL            string
 	PreviewImageURL    string
 	InstallCommand     string
 	UpgradeCommand     string
@@ -112,14 +124,31 @@ type pageData struct {
 }
 
 type indexData struct {
+	AssetBase          string
+	SiteName           string
+	CanonicalURL       string
+	SourceRepoURL      string
+	UpstreamRepoURL    string
+	AuthorName         string
+	AuthorURL          string
 	GeneratedAt        string
 	GeneratedAtDisplay string
-	Packages           []pageData
 	PackageCount       int
 	ManifestCount      int
 	VersionCount       int
-	PageURL            string
+	LatestUpdates      []pageData
 	PreviewImageURL    string
+}
+
+type searchIndexRecord struct {
+	ID               string   `json:"i"`
+	Name             string   `json:"n"`
+	Publisher        string   `json:"p"`
+	Version          string   `json:"v"`
+	ShortDescription string   `json:"d"`
+	Tags             []string `json:"t"`
+	UpdatedAt        string   `json:"u"`
+	Href             string   `json:"h"`
 }
 
 type sitemapURLSet struct {
@@ -160,7 +189,7 @@ type timestampStats struct {
 	missing  int
 }
 
-//go:embed templates/package.html templates/index.html assets/favicon.ico assets/og-image.png
+//go:embed templates/package.html templates/index.html assets/favicon.ico assets/og-image.png static/app.css static/app.js static/search.js
 var templateFiles embed.FS
 
 var templates = template.Must(template.New("wingetdb").ParseFS(
@@ -222,6 +251,15 @@ func run() error {
 	if err := writeStaticAssets(*out); err != nil {
 		return err
 	}
+	if err := writeCNAME(*out); err != nil {
+		return err
+	}
+	if err := writeRobots(*out); err != nil {
+		return err
+	}
+	if err := writeLLMs(*out); err != nil {
+		return err
+	}
 	for _, page := range pages {
 		if err := writePackagePage(*out, page); err != nil {
 			return err
@@ -229,16 +267,25 @@ func run() error {
 	}
 
 	index := indexData{
+		AssetBase:          "./assets/",
+		SiteName:           siteName,
+		CanonicalURL:       baseURL + "/",
+		SourceRepoURL:      sourceRepoURL,
+		UpstreamRepoURL:    upstreamRepoURL,
+		AuthorName:         authorName,
+		AuthorURL:          authorURL,
 		GeneratedAt:        generatedAt,
 		GeneratedAtDisplay: generatedAtDisplay,
-		Packages:           pages,
 		PackageCount:       len(pages),
 		ManifestCount:      int(stats.localeManifestFilesDiscovered.Load()),
 		VersionCount:       int(stats.selectedLocaleManifests.Load()),
-		PageURL:            baseURL + "/",
+		LatestUpdates:      latestUpdates(pages, 12),
 		PreviewImageURL:    previewImageURL,
 	}
 	if err := writeIndex(*out, index); err != nil {
+		return err
+	}
+	if err := writeSearchIndex(*out, pages); err != nil {
 		return err
 	}
 	if err := writeSitemap(*out, pages); err != nil {
@@ -469,12 +516,13 @@ func loadGitTimestamps(source string, selectedLocalePaths []string) (map[string]
 
 	output, err := exec.Command("git", "-C", source, "log", "--format=@@@%cI", "--name-only", "--", "manifests").Output()
 	if err != nil {
+		fmt.Fprintf(os.Stderr, "wingetgen: warning: git timestamp log failed for %q: %v\n", source, err)
 		return timestamps, stats
 	}
 
 	currentTimestamp := ""
 	for _, rawLine := range strings.Split(string(output), "\n") {
-		line := strings.TrimSpace(rawLine)
+		line := filepath.ToSlash(strings.TrimSpace(rawLine))
 		if line == "" {
 			continue
 		}
@@ -508,20 +556,41 @@ func normalizeGitPath(source, path string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	absPath, err := filepath.Abs(path)
+
+	var absPath string
+	if filepath.IsAbs(path) {
+		absPath = path
+	} else {
+		candidate, err := filepath.Abs(path)
+		if err == nil && pathWithin(absSource, candidate) {
+			absPath = candidate
+		} else {
+			absPath = filepath.Join(absSource, filepath.FromSlash(path))
+		}
+	}
+
+	absPath, err = filepath.Abs(absPath)
 	if err != nil {
 		return "", false
 	}
 	relativePath, err := filepath.Rel(absSource, absPath)
-	if err != nil || relativePath == "." || strings.HasPrefix(relativePath, "..") {
+	if err != nil || relativePath == "." || relativePath == ".." || strings.HasPrefix(relativePath, ".."+string(filepath.Separator)) {
 		return "", false
 	}
 	return filepath.ToSlash(relativePath), true
 }
 
 func isGitWorktree(source string) bool {
+	if _, err := os.Stat(filepath.Join(source, ".git")); err != nil {
+		return false
+	}
 	output, err := exec.Command("git", "-C", source, "rev-parse", "--is-inside-work-tree").Output()
 	return err == nil && strings.TrimSpace(string(output)) == "true"
+}
+
+func pathWithin(root, path string) bool {
+	relativePath, err := filepath.Rel(root, path)
+	return err == nil && relativePath != "." && relativePath != ".." && !strings.HasPrefix(relativePath, ".."+string(filepath.Separator))
 }
 
 func processJobs(jobs []packageJob, generatedAt, generatedAtDisplay string, workers int, stats *generatorStats) []pageData {
@@ -593,6 +662,12 @@ func processPackage(job packageJob, generatedAt, generatedAtDisplay string) (pag
 		description := firstNonEmpty(manifest.Description, manifest.ShortDescription, name)
 
 		page = pageData{
+			SiteName:           siteName,
+			CanonicalURL:       baseURL + "/pkg/" + url.PathEscape(id) + "/",
+			SourceRepoURL:      sourceRepoURL,
+			UpstreamRepoURL:    upstreamRepoURL,
+			AuthorName:         authorName,
+			AuthorURL:          authorURL,
 			ID:                 id,
 			PathID:             url.PathEscape(id),
 			Initial:            initial(name),
@@ -613,7 +688,6 @@ func processPackage(job packageJob, generatedAt, generatedAtDisplay string) (pag
 			ReleaseNotesURL:    strings.TrimSpace(manifest.ReleaseNotesURL),
 			GeneratedAt:        generatedAt,
 			GeneratedAtDisplay: generatedAtDisplay,
-			PageURL:            baseURL + "/pkg/" + url.PathEscape(id) + "/",
 			PreviewImageURL:    previewImageURL,
 			InstallCommand:     "winget install --id " + id,
 			UpgradeCommand:     "winget upgrade --id " + id,
@@ -669,16 +743,28 @@ func displayTimestamp(value string) string {
 }
 
 func writeStaticAssets(out string) error {
-	assets := map[string]string{
-		"assets/" + faviconPath:      faviconPath,
-		"assets/" + previewImagePath: previewImagePath,
+	assetDir := filepath.Join(out, "assets")
+	if err := os.MkdirAll(assetDir, 0755); err != nil {
+		return fmt.Errorf("create assets directory %q: %w", assetDir, err)
 	}
-	for sourcePath, targetName := range assets {
-		data, err := templateFiles.ReadFile(sourcePath)
+
+	assets := []struct {
+		source string
+		target string
+	}{
+		{source: "assets/" + faviconPath, target: filepath.Join("assets", faviconPath)},
+		{source: "assets/" + previewImagePath, target: filepath.Join("assets", previewImagePath)},
+		{source: "static/app.css", target: filepath.Join("assets", "app.css")},
+		{source: "static/app.js", target: filepath.Join("assets", "app.js")},
+		{source: "static/search.js", target: filepath.Join("assets", "search.js")},
+	}
+
+	for _, asset := range assets {
+		data, err := templateFiles.ReadFile(asset.source)
 		if err != nil {
-			return fmt.Errorf("read embedded asset %q: %w", sourcePath, err)
+			return fmt.Errorf("read embedded asset %q: %w", asset.source, err)
 		}
-		target := filepath.Join(out, targetName)
+		target := filepath.Join(out, asset.target)
 		if err := os.WriteFile(target, data, 0644); err != nil {
 			return fmt.Errorf("write static asset %q: %w", target, err)
 		}
@@ -686,7 +772,60 @@ func writeStaticAssets(out string) error {
 	return nil
 }
 
+func writeCNAME(out string) error {
+	return writeRootTextFile(out, "CNAME", siteDomain+"\n")
+}
+
+func writeRobots(out string) error {
+	content := fmt.Sprintf("User-agent: *\nAllow: /\n\nSitemap: %s/sitemap.xml\n", baseURL)
+	return writeRootTextFile(out, "robots.txt", content)
+}
+
+func writeLLMs(out string) error {
+	content := fmt.Sprintf(`# %[1]s
+
+%[1]s is a fast static index of Windows packages from microsoft/winget-pkgs.
+
+Canonical site: %[2]s/
+Source code: %[3]s
+Upstream data: %[4]s
+Author: %[5]s - %[6]s
+
+## What this site provides
+
+- Static package pages for winget package identifiers.
+- Copy-ready winget install, upgrade, and uninstall commands.
+- Package metadata parsed from winget locale manifests.
+- Version history derived from available winget locale manifests.
+- Manifest update timestamps derived from Git commit metadata when available.
+
+## Important caveats
+
+- Manifest update timestamps are not vendor release dates.
+- Package data comes from microsoft/winget-pkgs.
+- Some package metadata may be missing or incomplete upstream.
+- Search is lexical/package-ID oriented, not semantic AI search.
+
+## Useful paths
+
+- Homepage and search: %[2]s/
+- Sitemap: %[2]s/sitemap.xml
+- Search index: %[2]s/assets/search-index.json
+- Package pages: %[2]s/pkg/<PackageIdentifier>/
+`, siteName, baseURL, sourceRepoURL, upstreamRepoURL, authorName, authorURL)
+	return writeRootTextFile(out, "llms.txt", content)
+}
+
+func writeRootTextFile(out, name, content string) error {
+	target := filepath.Join(out, name)
+	if err := os.WriteFile(target, []byte(content), 0644); err != nil {
+		return fmt.Errorf("write %s %q: %w", name, target, err)
+	}
+	return nil
+}
+
 func writePackagePage(out string, page pageData) error {
+	page.AssetBase = "../../assets/"
 	targetDir := filepath.Join(out, "pkg", page.ID)
 	if err := os.MkdirAll(targetDir, 0755); err != nil {
 		return fmt.Errorf("create package directory %q: %w", targetDir, err)
@@ -712,6 +851,91 @@ func writePackagePage(out string, page pageData) error {
 		return fmt.Errorf("write package page %q: %w", target, err)
 	}
 	return nil
+}
+
+func writeSearchIndex(out string, pages []pageData) error {
+	records := make([]searchIndexRecord, 0, len(pages))
+	for _, page := range pages {
+		tags := page.Tags
+		if tags == nil {
+			tags = []string{}
+		}
+		records = append(records, searchIndexRecord{
+			ID:               page.ID,
+			Name:             page.Name,
+			Publisher:        page.Publisher,
+			Version:          page.Version,
+			ShortDescription: page.ShortDescription,
+			Tags:             tags,
+			UpdatedAt:        page.UpdatedAt,
+			Href:             "./pkg/" + page.PathID + "/",
+		})
+	}
+
+	sort.Slice(records, func(i, j int) bool {
+		left := strings.ToLower(records[i].ID)
+		right := strings.ToLower(records[j].ID)
+		if left == right {
+			return records[i].ID < records[j].ID
+		}
+		return left < right
+	})
+
+	data, err := json.Marshal(records)
+	if err != nil {
+		return fmt.Errorf("render search index JSON: %w", err)
+	}
+
+	assetDir := filepath.Join(out, "assets")
+	if err := os.MkdirAll(assetDir, 0755); err != nil {
+		return fmt.Errorf("create assets directory %q: %w", assetDir, err)
+	}
+
+	target := filepath.Join(assetDir, "search-index.json")
+	if err := os.WriteFile(target, data, 0644); err != nil {
+		return fmt.Errorf("write search index %q: %w", target, err)
+	}
+	return nil
+}
+
+func latestUpdates(pages []pageData, limit int) []pageData {
+	updates := append([]pageData(nil), pages...)
+	sort.SliceStable(updates, func(i, j int) bool {
+		leftTime, leftOK := parseTimestamp(updates[i].UpdatedAt)
+		rightTime, rightOK := parseTimestamp(updates[j].UpdatedAt)
+		if leftOK != rightOK {
+			return leftOK
+		}
+		if leftOK && !leftTime.Equal(rightTime) {
+			return leftTime.After(rightTime)
+		}
+
+		leftName := strings.ToLower(updates[i].Name)
+		rightName := strings.ToLower(updates[j].Name)
+		if leftName != rightName {
+			return leftName < rightName
+		}
+		return updates[i].ID < updates[j].ID
+	})
+
+	if limit > 0 && len(updates) > limit {
+		updates = updates[:limit]
+	}
+	return updates
+}
+
+func parseTimestamp(value string) (time.Time, bool) {
+	if value == "" {
+		return time.Time{}, false
+	}
+	timestamp, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		timestamp, err = time.Parse(time.RFC3339, value)
+		if err != nil {
+			return time.Time{}, false
+		}
+	}
+	return timestamp, true
 }
 
 func writeIndex(out string, data indexData) error {

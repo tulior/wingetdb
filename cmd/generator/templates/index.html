@@ -2,457 +2,134 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>wingetdb - fast winget package directory</title>
-  <meta name="description" content="Fast winget package directory with install commands, package metadata, and version history.">
+  <title>{{.SiteName}} - fast winget package directory</title>
+  <meta name="description" content="Search winget package metadata, copy exact install commands, and open static package pages generated from microsoft/winget-pkgs.">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="canonical" href="{{.PageURL}}">
-  <link rel="icon" href="./favicon.ico">
+  <link rel="canonical" href="{{.CanonicalURL}}">
+  <link rel="icon" href="{{.AssetBase}}favicon.ico">
+  <link rel="stylesheet" href="{{.AssetBase}}app.css">
   <meta property="og:type" content="website">
-  <meta property="og:site_name" content="wingetdb">
-  <meta property="og:title" content="wingetdb - fast winget package directory">
-  <meta property="og:description" content="Fast winget package directory with install commands, package metadata, and version history.">
-  <meta property="og:url" content="{{.PageURL}}">
+  <meta property="og:site_name" content="{{.SiteName}}">
+  <meta property="og:title" content="{{.SiteName}} - fast winget package directory">
+  <meta property="og:description" content="Search winget package metadata, copy exact install commands, and open static package pages generated from microsoft/winget-pkgs.">
+  <meta property="og:url" content="{{.CanonicalURL}}">
   <meta property="og:image" content="{{.PreviewImageURL}}">
   <meta property="og:image:width" content="1254">
   <meta property="og:image:height" content="1254">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="wingetdb - fast winget package directory">
-  <meta name="twitter:description" content="Fast winget package directory with install commands, package metadata, and version history.">
+  <meta name="twitter:title" content="{{.SiteName}} - fast winget package directory">
+  <meta name="twitter:description" content="Search winget package metadata, copy exact install commands, and open static package pages generated from microsoft/winget-pkgs.">
   <meta name="twitter:image" content="{{.PreviewImageURL}}">
-  <style>
-    :root {
-      color-scheme: light dark;
-      --bg: #f7f8fb;
-      --surface: #ffffff;
-      --surface-2: #f0f2f7;
-      --text: #101522;
-      --muted: #5f687a;
-      --border: #dde2ec;
-      --brand: #7c3aed;
-      --brand-2: #2563eb;
-      --code: #101522;
-      --code-bg: #eef1f6;
-      --shadow: 0 18px 50px rgba(15, 23, 42, .08);
-      --radius: 18px;
-      --max: 1180px;
-    }
-
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #090b10;
-        --surface: #11151f;
-        --surface-2: #171c28;
-        --text: #f4f7fb;
-        --muted: #a6afc0;
-        --border: #242b3a;
-        --code: #f8fafc;
-        --code-bg: #0d111a;
-        --shadow: 0 18px 50px rgba(0, 0, 0, .35);
-      }
-    }
-
-    * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
-    body {
-      margin: 0;
-      background:
-        radial-gradient(circle at 20% 0%, rgba(124, 58, 237, .16), transparent 32rem),
-        radial-gradient(circle at 90% 12%, rgba(37, 99, 235, .12), transparent 30rem),
-        var(--bg);
-      color: var(--text);
-      font: 16px/1.5 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    }
-
-    a { color: inherit; text-decoration: none; }
-    a:hover { color: var(--brand); }
-
-    .shell {
-      width: min(var(--max), calc(100% - 32px));
-      margin: 0 auto;
-    }
-
-    .nav {
-      height: 68px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    .brand {
-      display: inline-flex;
-      align-items: center;
-      gap: .65rem;
-      font-weight: 850;
-      letter-spacing: -.03em;
-      font-size: 1.15rem;
-    }
-
-    .brand-mark {
-      width: 34px;
-      height: 34px;
-      border-radius: 10px;
-      display: grid;
-      place-items: center;
-      color: white;
-      background: linear-gradient(135deg, var(--brand), var(--brand-2));
-      box-shadow: 0 10px 25px rgba(124, 58, 237, .3);
-    }
-
-    .nav a.github {
-      color: var(--muted);
-      font-weight: 650;
-    }
-
-    .hero {
-      padding: 72px 0 42px;
-      display: grid;
-      grid-template-columns: minmax(0, 1.1fr) minmax(320px, .9fr);
-      gap: 48px;
-      align-items: center;
-    }
-
-    .eyebrow {
-      display: inline-flex;
-      align-items: center;
-      gap: .5rem;
-      padding: .35rem .65rem;
-      border: 1px solid var(--border);
-      border-radius: 999px;
-      color: var(--muted);
-      background: color-mix(in srgb, var(--surface) 76%, transparent);
-      font-weight: 700;
-      font-size: .83rem;
-    }
-
-    h1 {
-      margin: 18px 0 14px;
-      font-size: clamp(2.45rem, 6vw, 5.25rem);
-      line-height: .95;
-      letter-spacing: -.075em;
-    }
-
-    .lead {
-      margin: 0;
-      max-width: 680px;
-      color: var(--muted);
-      font-size: clamp(1.05rem, 2vw, 1.28rem);
-    }
-
-    .search-card {
-      margin-top: 30px;
-      display: flex;
-      gap: 10px;
-      padding: 10px;
-      border: 1px solid var(--border);
-      background: color-mix(in srgb, var(--surface) 88%, transparent);
-      border-radius: 18px;
-      box-shadow: var(--shadow);
-    }
-
-    .search-card input {
-      width: 100%;
-      border: 0;
-      outline: 0;
-      background: transparent;
-      color: var(--text);
-      font: inherit;
-      padding: .8rem .9rem;
-    }
-
-    .search-card button {
-      border: 0;
-      border-radius: 13px;
-      padding: 0 1rem;
-      color: white;
-      background: linear-gradient(135deg, var(--brand), var(--brand-2));
-      font-weight: 800;
-      cursor: pointer;
-    }
-
-    .hero-panel {
-      border: 1px solid var(--border);
-      background: color-mix(in srgb, var(--surface) 88%, transparent);
-      border-radius: 28px;
-      padding: 24px;
-      box-shadow: var(--shadow);
-    }
-
-    .terminal {
-      overflow: hidden;
-      border-radius: 18px;
-      border: 1px solid var(--border);
-      background: var(--code-bg);
-    }
-
-    .terminal-top {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      padding: 12px 14px;
-      border-bottom: 1px solid var(--border);
-    }
-
-    .dot { width: 10px; height: 10px; border-radius: 50%; background: #ef4444; }
-    .dot:nth-child(2) { background: #f59e0b; }
-    .dot:nth-child(3) { background: #22c55e; }
-
-    .terminal code {
-      display: block;
-      padding: 22px;
-      color: var(--code);
-      white-space: nowrap;
-      overflow-x: auto;
-      font: 700 .98rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    }
-
-    .stats {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 12px;
-      margin-top: 16px;
-    }
-
-    .stat {
-      padding: 14px;
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      background: var(--surface);
-    }
-
-    .stat strong {
-      display: block;
-      font-size: 1.35rem;
-      letter-spacing: -.04em;
-    }
-
-    .stat span {
-      color: var(--muted);
-      font-size: .86rem;
-      font-weight: 650;
-    }
-
-    .section-head {
-      display: flex;
-      align-items: end;
-      justify-content: space-between;
-      gap: 1rem;
-      margin: 24px 0 18px;
-    }
-
-    .section-head h2 {
-      margin: 0;
-      font-size: clamp(1.6rem, 3vw, 2.25rem);
-      letter-spacing: -.055em;
-    }
-
-    .section-head p {
-      margin: 0;
-      color: var(--muted);
-    }
-
-    .cards {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-      gap: 16px;
-      padding-bottom: 64px;
-    }
-
-    .card {
-      display: grid;
-      gap: 14px;
-      min-height: 220px;
-      padding: 20px;
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      background: color-mix(in srgb, var(--surface) 92%, transparent);
-      box-shadow: 0 10px 30px rgba(15, 23, 42, .04);
-      transition: transform .16s ease, border-color .16s ease, box-shadow .16s ease;
-    }
-
-    .card:hover {
-      transform: translateY(-3px);
-      border-color: color-mix(in srgb, var(--brand) 44%, var(--border));
-      box-shadow: var(--shadow);
-    }
-
-    .is-hidden {
-      display: none !important;
-    }
-
-    .card h3 {
-      margin: 0;
-      font-size: 1.15rem;
-      line-height: 1.15;
-      letter-spacing: -.035em;
-    }
-
-    .card p {
-      margin: 0;
-      color: var(--muted);
-    }
-
-    .command {
-      display: block;
-      padding: .8rem .9rem;
-      border-radius: 12px;
-      background: var(--code-bg);
-      overflow-x: auto;
-      color: var(--code);
-      font: 700 .82rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      white-space: nowrap;
-    }
-
-    .open {
-      align-self: end;
-      color: var(--brand);
-      font-weight: 800;
-    }
-
-    footer {
-      border-top: 1px solid var(--border);
-      padding: 24px 0 40px;
-      color: var(--muted);
-      font-size: .92rem;
-    }
-
-    @media (max-width: 850px) {
-      .hero { grid-template-columns: 1fr; padding-top: 38px; }
-      .stats { grid-template-columns: 1fr; }
-      .section-head { align-items: start; flex-direction: column; }
-    }
-  </style>
+  <script src="{{.AssetBase}}app.js" defer></script>
+  <script src="{{.AssetBase}}search.js" defer></script>
 </head>
 <body>
   <main class="shell">
     <nav class="nav" aria-label="Primary">
-      <a class="brand" href="./" aria-label="wingetdb home">
-        <span class="brand-mark">⌁</span>
-        <span>wingetdb</span>
+      <a class="brand" href="./" aria-label="{{.SiteName}} home">
+        <span class="brand-mark">w</span>
+        <span>{{.SiteName}}</span>
       </a>
-      <a class="github" href="https://github.com/tulior/wingetdb">GitHub</a>
+      <a class="nav-link github-link" href="{{.SourceRepoURL}}" aria-label="View source on GitHub">
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82A7.56 7.56 0 0 1 8 4.84c.68 0 1.36.09 2 .26 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"></path>
+        </svg>
+        <span>GitHub</span>
+      </a>
     </nav>
 
     <section class="hero">
-      <div>
-        <span class="eyebrow">Fast static winget index · no app shell</span>
-        <h1>Install Windows apps faster.</h1>
+      <div class="hero-copy">
+        <span class="eyebrow">Fast static winget index &middot; no app shell</span>
+        <h1 class="hero-title">Find exact winget packages fast.</h1>
         <p class="lead">
-          Copy clean winget commands, inspect package metadata, and browse version history without waiting for a bloated frontend.
+          Search package IDs, names, publishers, tags, and descriptions without rendering the full package corpus in the page.
         </p>
 
-        <form class="search-card" role="search" onsubmit="event.preventDefault();">
-          <input id="package-search" data-package-search type="search" placeholder="Search packages..." autocomplete="off">
+        <form class="search-card" data-search-form role="search">
+          <input data-package-search name="q" type="search" placeholder="Search packages..." autocomplete="off">
           <button type="submit">Search</button>
         </form>
       </div>
 
-      <aside class="hero-panel" aria-label="Example command">
+      <aside class="hero-panel" aria-label="Repository statistics">
         <div class="terminal">
           <div class="terminal-top">
             <span class="dot"></span><span class="dot"></span><span class="dot"></span>
           </div>
-          <code>winget install --id AAAInternetPublishing.WTFast</code>
+          <code>winget install --id Microsoft.VisualStudioCode</code>
         </div>
         <div class="stats">
           <div class="stat">
             <strong>{{.PackageCount}}</strong>
-            <span>packages</span>
+            <span>package pages</span>
           </div>
           <div class="stat">
             <strong>{{.ManifestCount}}</strong>
-            <span>locale manifests</span>
+            <span>locale manifests found</span>
           </div>
           <div class="stat">
             <strong>{{.VersionCount}}</strong>
-            <span>versions</span>
+            <span>versions indexed</span>
           </div>
         </div>
       </aside>
     </section>
 
-    <section>
+    <section class="section-block" data-latest-updates>
       <div class="section-head">
         <div>
-          <h2>Packages</h2>
-          <p data-result-count>{{.PackageCount}} packages</p>
-          {{if .GeneratedAt}}<p>Generated <time datetime="{{.GeneratedAt}}">{{.GeneratedAtDisplay}}</time> from microsoft/winget-pkgs.</p>{{end}}
+          <h2>Latest manifest updates</h2>
+          <p>Showing the latest {{len .LatestUpdates}} package updates, sorted by manifest update time.</p>
+          {{if .GeneratedAt}}<p>Generated <time datetime="{{.GeneratedAt}}">{{.GeneratedAtDisplay}}</time>.</p>{{end}}
         </div>
       </div>
 
-      <p data-empty-search class="is-hidden">No matching packages.</p>
-      <div class="cards" id="package-list">
-        {{range .Packages}}
-        <article class="card" data-search-item data-search="{{.Name}} {{.ID}} {{.Publisher}} {{.ShortDescription}} {{.InstallCommand}}">
-          <h3><a href="./pkg/{{.PathID}}/">{{.Name}}</a></h3>
-          <code class="command">{{.InstallCommand}}</code>
-          <p>{{.ShortDescription}}</p>
-          <a class="open" href="./pkg/{{.PathID}}/">Open package →</a>
+      <div class="cards">
+        {{range .LatestUpdates}}
+        <article class="package-card">
+          <div class="package-card-header">
+            <div class="package-icon">{{.Initial}}</div>
+            <div>
+              <h3><a href="./pkg/{{.PathID}}/">{{.Name}}</a></h3>
+              <div class="package-id">{{.ID}}</div>
+            </div>
+          </div>
+          <div class="meta-line">
+            {{if .Version}}Version {{.Version}}{{end}}
+            {{if .UpdatedAt}} &middot; <time datetime="{{.UpdatedAt}}">{{.UpdatedAtDisplay}}</time>{{else}} &middot; update time unknown{{end}}
+          </div>
+          <p class="description">{{.ShortDescription}}</p>
+          <div class="command-row">
+            <code class="command">{{.InstallCommand}}</code>
+            <button class="copy small" type="button" data-copy="{{.InstallCommand}}">Copy</button>
+          </div>
+          <a class="open" href="./pkg/{{.PathID}}/">Open package</a>
         </article>
         {{else}}
-        <article class="card">
+        <article class="package-card">
           <h3>No packages generated</h3>
-          <p>The generator did not emit package pages.</p>
+          <p class="description">The generator did not emit package pages.</p>
         </article>
         {{end}}
       </div>
     </section>
 
+    <section class="section-block is-hidden" data-search-panel>
+      <div class="section-head">
+        <div>
+          <h2>Search results</h2>
+          <p data-search-status class="search-status"></p>
+        </div>
+      </div>
+      <div data-search-results class="result-list"></div>
+    </section>
+
     <footer>
-      {{if .GeneratedAt}}Generated <time datetime="{{.GeneratedAt}}">{{.GeneratedAtDisplay}}</time> from <a href="https://github.com/microsoft/winget-pkgs">winget-pkgs</a>.{{end}}
-      Source on <a href="https://github.com/tulior/wingetdb">GitHub</a>.
+      <p>Built by <a href="{{.AuthorURL}}" rel="me">{{.AuthorName}}</a>.</p>
+      <p>Data from <a href="{{.UpstreamRepoURL}}">microsoft/winget-pkgs</a>. Source on <a href="{{.SourceRepoURL}}">GitHub</a>.</p>
+      {{if .GeneratedAt}}<p>Generated <time datetime="{{.GeneratedAt}}">{{.GeneratedAtDisplay}}</time>.</p>{{end}}
     </footer>
   </main>
-
-  <script>
-    (function () {
-      const input = document.querySelector("[data-package-search]");
-      const items = Array.from(document.querySelectorAll("[data-search-item]"));
-      const count = document.querySelector("[data-result-count]");
-      const empty = document.querySelector("[data-empty-search]");
-
-      if (!input || items.length === 0) return;
-
-      function normalize(value) {
-        return (value || "").toLowerCase().replace(/\s+/g, " ").trim();
-      }
-
-      function applySearch() {
-        const query = normalize(input.value);
-        let visible = 0;
-
-        for (const item of items) {
-          const haystack = normalize(item.dataset.search);
-          const match = query === "" || haystack.includes(query);
-          item.classList.toggle("is-hidden", !match);
-          if (match) visible++;
-        }
-
-        if (count) {
-          count.textContent = query
-            ? visible + " matches"
-            : items.length + " packages";
-        }
-
-        if (empty) {
-          empty.classList.toggle("is-hidden", visible !== 0);
-        }
-      }
-
-      input.addEventListener("input", applySearch);
-
-      document.addEventListener("keydown", function (event) {
-        const active = document.activeElement;
-        const tag = active && active.tagName;
-        const editable = active && (active.isContentEditable || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT");
-
-        if (event.key === "/" && !editable) {
-          event.preventDefault();
-          input.focus();
-        }
-      });
-
-      applySearch();
-    })();
-  </script>
 </body>
 </html>

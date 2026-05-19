@@ -5,13 +5,14 @@
   <title>winget install {{.ID}} - {{.Name}}</title>
   <meta name="description" content="{{.MetaDescription}}">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="canonical" href="{{.PageURL}}">
-  <link rel="icon" href="../../favicon.ico">
+  <link rel="canonical" href="{{.CanonicalURL}}">
+  <link rel="icon" href="{{.AssetBase}}favicon.ico">
+  <link rel="stylesheet" href="{{.AssetBase}}app.css">
   <meta property="og:type" content="website">
-  <meta property="og:site_name" content="wingetdb">
+  <meta property="og:site_name" content="{{.SiteName}}">
   <meta property="og:title" content="winget install {{.ID}} - {{.Name}}">
   <meta property="og:description" content="{{.MetaDescription}}">
-  <meta property="og:url" content="{{.PageURL}}">
+  <meta property="og:url" content="{{.CanonicalURL}}">
   <meta property="og:image" content="{{.PreviewImageURL}}">
   <meta property="og:image:width" content="1254">
   <meta property="og:image:height" content="1254">
@@ -20,458 +21,31 @@
   <meta name="twitter:description" content="{{.MetaDescription}}">
   <meta name="twitter:image" content="{{.PreviewImageURL}}">
   <script type="application/ld+json">{{.JSONLD}}</script>
-  <style>
-    :root {
-      color-scheme: light dark;
-      --bg: #f7f8fb;
-      --surface: #ffffff;
-      --surface-2: #f0f2f7;
-      --text: #101522;
-      --muted: #5f687a;
-      --border: #dde2ec;
-      --brand: #7c3aed;
-      --brand-2: #2563eb;
-      --good: #10b981;
-      --code: #101522;
-      --code-bg: #eef1f6;
-      --shadow: 0 18px 50px rgba(15, 23, 42, .08);
-      --radius: 20px;
-      --max: 1200px;
-    }
-
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #090b10;
-        --surface: #11151f;
-        --surface-2: #171c28;
-        --text: #f4f7fb;
-        --muted: #a6afc0;
-        --border: #242b3a;
-        --code: #f8fafc;
-        --code-bg: #0d111a;
-        --shadow: 0 18px 50px rgba(0, 0, 0, .35);
-      }
-    }
-
-    * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
-    body {
-      margin: 0;
-      background:
-        radial-gradient(circle at 18% 0%, rgba(124, 58, 237, .17), transparent 34rem),
-        radial-gradient(circle at 88% 8%, rgba(37, 99, 235, .12), transparent 30rem),
-        var(--bg);
-      color: var(--text);
-      font: 16px/1.5 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    }
-
-    a { color: inherit; text-decoration: none; }
-    a:hover { color: var(--brand); }
-
-    .shell {
-      width: min(var(--max), calc(100% - 32px));
-      margin: 0 auto;
-    }
-
-    .nav {
-      height: 68px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    .brand {
-      display: inline-flex;
-      align-items: center;
-      gap: .65rem;
-      font-weight: 850;
-      letter-spacing: -.03em;
-      font-size: 1.12rem;
-    }
-
-    .brand-mark {
-      width: 34px;
-      height: 34px;
-      border-radius: 10px;
-      display: grid;
-      place-items: center;
-      color: white;
-      background: linear-gradient(135deg, var(--brand), var(--brand-2));
-      box-shadow: 0 10px 25px rgba(124, 58, 237, .3);
-    }
-
-    .nav-links {
-      display: flex;
-      align-items: center;
-      gap: 18px;
-      color: var(--muted);
-      font-weight: 650;
-    }
-
-    .hero {
-      display: grid;
-      grid-template-columns: minmax(0, 1.16fr) minmax(330px, .84fr);
-      gap: 34px;
-      align-items: start;
-      padding: 34px 0 56px;
-    }
-
-    .crumb {
-      display: inline-flex;
-      align-items: center;
-      gap: .5rem;
-      color: var(--muted);
-      font-weight: 750;
-      font-size: .9rem;
-    }
-
-    .status {
-      margin-top: 24px;
-      display: inline-flex;
-      align-items: center;
-      gap: .5rem;
-      padding: .38rem .65rem;
-      border: 1px solid color-mix(in srgb, var(--good) 42%, var(--border));
-      border-radius: 999px;
-      color: color-mix(in srgb, var(--good) 84%, var(--text));
-      background: color-mix(in srgb, var(--good) 10%, transparent);
-      font-size: .86rem;
-      font-weight: 800;
-    }
-
-    h1 {
-      margin: 16px 0 12px;
-      font-size: clamp(2.3rem, 5vw, 4.9rem);
-      line-height: .96;
-      letter-spacing: -.075em;
-    }
-
-    .subtitle {
-      max-width: 760px;
-      margin: 0;
-      color: var(--muted);
-      font-size: clamp(1.05rem, 2vw, 1.32rem);
-    }
-
-    .primary-command {
-      margin-top: 28px;
-      border: 1px solid var(--border);
-      border-radius: 24px;
-      overflow: hidden;
-      background: color-mix(in srgb, var(--surface) 92%, transparent);
-      box-shadow: var(--shadow);
-    }
-
-    .command-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 1rem;
-      padding: 14px 16px;
-      border-bottom: 1px solid var(--border);
-      background: color-mix(in srgb, var(--surface-2) 72%, transparent);
-    }
-
-    .command-bar strong {
-      letter-spacing: -.02em;
-    }
-
-    .copy {
-      border: 0;
-      border-radius: 13px;
-      padding: .72rem 1rem;
-      color: white;
-      background: linear-gradient(135deg, var(--brand), var(--brand-2));
-      font: inherit;
-      font-weight: 850;
-      cursor: pointer;
-      box-shadow: 0 12px 28px rgba(124, 58, 237, .26);
-    }
-
-    .copy:hover {
-      transform: translateY(-1px);
-    }
-
-    pre {
-      margin: 0;
-      padding: 22px;
-      overflow-x: auto;
-      background: var(--code-bg);
-    }
-
-    code {
-      color: var(--code);
-      font: 750 .98rem/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      white-space: nowrap;
-    }
-
-    .command-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 14px;
-      margin-top: 16px;
-    }
-
-    .mini-command {
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      overflow: hidden;
-      background: var(--surface);
-    }
-
-    .mini-command .command-bar {
-      padding: 11px 12px;
-    }
-
-    .mini-command pre {
-      padding: 16px;
-    }
-
-    .mini-command code {
-      font-size: .86rem;
-    }
-
-    .copy.small {
-      padding: .52rem .72rem;
-      border-radius: 11px;
-      font-size: .88rem;
-    }
-
-    .side {
-      position: sticky;
-      top: 20px;
-      display: grid;
-      gap: 16px;
-    }
-
-    .panel {
-      border: 1px solid var(--border);
-      border-radius: 24px;
-      padding: 22px;
-      background: color-mix(in srgb, var(--surface) 92%, transparent);
-      box-shadow: var(--shadow);
-    }
-
-    .app-glyph {
-      width: 84px;
-      height: 84px;
-      border-radius: 24px;
-      display: grid;
-      place-items: center;
-      margin-bottom: 18px;
-      color: white;
-      background:
-        linear-gradient(135deg, rgba(124,58,237,.95), rgba(37,99,235,.95)),
-        var(--brand);
-      font-size: 2rem;
-      font-weight: 900;
-      letter-spacing: -.08em;
-      box-shadow: 0 16px 35px rgba(124, 58, 237, .28);
-    }
-
-    .panel h2 {
-      margin: 0 0 16px;
-      font-size: 1.45rem;
-      letter-spacing: -.045em;
-    }
-
-    .facts {
-      display: grid;
-      gap: 13px;
-      margin: 0;
-    }
-
-    .fact {
-      display: grid;
-      gap: 3px;
-      padding-bottom: 13px;
-      border-bottom: 1px solid var(--border);
-    }
-
-    .fact:last-child {
-      padding-bottom: 0;
-      border-bottom: 0;
-    }
-
-    .fact dt {
-      color: var(--muted);
-      font-size: .8rem;
-      font-weight: 850;
-      text-transform: uppercase;
-      letter-spacing: .06em;
-    }
-
-    .fact dd {
-      margin: 0;
-      font-weight: 720;
-      overflow-wrap: anywhere;
-    }
-
-    .fact a {
-      color: var(--brand);
-    }
-
-    .tags {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-top: 12px;
-    }
-
-    .tag {
-      display: inline-flex;
-      align-items: center;
-      padding: .4rem .58rem;
-      border: 1px solid var(--border);
-      border-radius: 999px;
-      background: var(--surface-2);
-      font-size: .85rem;
-      font-weight: 800;
-    }
-
-    .content {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(330px, .42fr);
-      gap: 34px;
-      align-items: start;
-      padding-bottom: 64px;
-    }
-
-    .section {
-      margin-top: 28px;
-      padding: 26px;
-      border: 1px solid var(--border);
-      border-radius: 24px;
-      background: color-mix(in srgb, var(--surface) 92%, transparent);
-      box-shadow: 0 10px 30px rgba(15, 23, 42, .04);
-    }
-
-    .section h2 {
-      margin: 0 0 12px;
-      font-size: 1.7rem;
-      line-height: 1.1;
-      letter-spacing: -.055em;
-    }
-
-    .section p {
-      color: var(--muted);
-    }
-
-    .history {
-      width: 100%;
-      border-collapse: collapse;
-      overflow: hidden;
-    }
-
-    .history th {
-      text-align: left;
-      color: var(--muted);
-      font-size: .78rem;
-      text-transform: uppercase;
-      letter-spacing: .07em;
-    }
-
-    .history th,
-    .history td {
-      padding: 13px 10px;
-      border-bottom: 1px solid var(--border);
-      vertical-align: top;
-    }
-
-    .history td:first-child {
-      font-weight: 850;
-      white-space: nowrap;
-    }
-
-    .history td:nth-child(2) {
-      color: var(--muted);
-      white-space: nowrap;
-    }
-
-    .history tr:last-child td {
-      border-bottom: 0;
-    }
-
-    .empty {
-      color: var(--muted);
-      font-style: italic;
-    }
-
-    footer {
-      border-top: 1px solid var(--border);
-      padding: 24px 0 40px;
-      color: var(--muted);
-      font-size: .92rem;
-    }
-
-    @media (max-width: 940px) {
-      .hero,
-      .content {
-        grid-template-columns: 1fr;
-      }
-
-      .side {
-        position: static;
-        order: -1;
-      }
-
-      .command-grid {
-        grid-template-columns: 1fr;
-      }
-    }
-
-    @media (max-width: 560px) {
-      .nav {
-        height: auto;
-        padding: 18px 0;
-        align-items: flex-start;
-        gap: 12px;
-        flex-direction: column;
-      }
-
-      .hero {
-        padding-top: 18px;
-      }
-
-      .command-bar {
-        align-items: flex-start;
-        flex-direction: column;
-      }
-
-      .copy {
-        width: 100%;
-      }
-
-      .section,
-      .panel {
-        padding: 18px;
-      }
-
-      .history {
-        display: block;
-        overflow-x: auto;
-      }
-    }
-  </style>
+  <script src="{{.AssetBase}}app.js" defer></script>
 </head>
 <body>
   <main class="shell">
     <nav class="nav" aria-label="Primary">
-      <a class="brand" href="../../" aria-label="wingetdb home">
-        <span class="brand-mark">⌁</span>
-        <span>wingetdb</span>
+      <a class="brand" href="../../" aria-label="{{.SiteName}} home">
+        <span class="brand-mark">w</span>
+        <span>{{.SiteName}}</span>
       </a>
       <div class="nav-links">
         <a href="../../">Packages</a>
-        <a href="https://github.com/tulior/wingetdb">GitHub</a>
+        <a class="nav-link github-link" href="{{.SourceRepoURL}}" aria-label="View source on GitHub">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82A7.56 7.56 0 0 1 8 4.84c.68 0 1.36.09 2 .26 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"></path>
+          </svg>
+          <span>GitHub</span>
+        </a>
       </div>
     </nav>
 
-    <section class="hero">
-      <div>
-        <a class="crumb" href="../../">← Package directory</a>
+    <section class="hero package-hero">
+      <div class="hero-copy">
+        <a class="crumb" href="../../">&larr; Package directory</a>
         <div class="status">Available on winget</div>
-        <h1>Install {{.Name}}</h1>
+        <h1 class="hero-title package-title">Install {{.Name}}</h1>
         <p class="subtitle">{{.ShortDescription}}</p>
 
         <article class="primary-command">
@@ -564,29 +138,31 @@
           {{else}}
           <p class="empty">No release notes provided.</p>
           {{end}}
-          {{if .ReleaseNotesURL}}<p><a href="{{.ReleaseNotesURL}}">Read release notes →</a></p>{{end}}
+          {{if .ReleaseNotesURL}}<p><a href="{{.ReleaseNotesURL}}">Read release notes</a></p>{{end}}
         </article>
 
         <article class="section">
           <h2>Version history</h2>
-          <table class="history">
-            <thead>
-              <tr>
-                <th>Version</th>
-                <th>Updated</th>
-                <th>Notes</th>
-              </tr>
-            </thead>
-            <tbody>
-              {{range .History}}
-              <tr>
-                <td>{{.Version}}</td>
-                <td>{{if .UpdatedAt}}<time datetime="{{.UpdatedAt}}">{{.UpdatedAtDisplay}}</time>{{else}}Unknown{{end}}</td>
-                <td>{{if .Notes}}{{.Notes}}{{else if .ReleaseNotesURL}}<a href="{{.ReleaseNotesURL}}">Release notes</a>{{else}}<span class="empty">No notes</span>{{end}}</td>
-              </tr>
-              {{end}}
-            </tbody>
-          </table>
+          <div class="history-wrap">
+            <table class="history">
+              <thead>
+                <tr>
+                  <th>Version</th>
+                  <th>Updated</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                {{range .History}}
+                <tr>
+                  <td>{{.Version}}</td>
+                  <td>{{if .UpdatedAt}}<time datetime="{{.UpdatedAt}}">{{.UpdatedAtDisplay}}</time>{{else}}Unknown{{end}}</td>
+                  <td>{{if .Notes}}{{.Notes}}{{else if .ReleaseNotesURL}}<a href="{{.ReleaseNotesURL}}">Release notes</a>{{else}}<span class="empty">No notes</span>{{end}}</td>
+                </tr>
+                {{end}}
+              </tbody>
+            </table>
+          </div>
         </article>
       </div>
 
@@ -600,26 +176,10 @@
     </section>
 
     <footer>
-      {{if .GeneratedAt}}Generated <time datetime="{{.GeneratedAt}}">{{.GeneratedAtDisplay}}</time> from <a href="https://github.com/microsoft/winget-pkgs">winget-pkgs</a>.{{end}}
-      Source on <a href="https://github.com/tulior/wingetdb">GitHub</a>.
+      <p>Built by <a href="{{.AuthorURL}}" rel="me">{{.AuthorName}}</a>.</p>
+      <p>Data from <a href="{{.UpstreamRepoURL}}">microsoft/winget-pkgs</a>. Source on <a href="{{.SourceRepoURL}}">GitHub</a>.</p>
+      {{if .GeneratedAt}}<p>Generated <time datetime="{{.GeneratedAt}}">{{.GeneratedAtDisplay}}</time>.</p>{{end}}
     </footer>
   </main>
-
-  <script>
-    document.querySelectorAll("button[data-copy]").forEach(function(button) {
-      button.addEventListener("click", async function() {
-        var previous = button.textContent;
-        try {
-          await navigator.clipboard.writeText(button.dataset.copy);
-          button.textContent = "Copied";
-        } catch (_) {
-          button.textContent = "Copy failed";
-        }
-        setTimeout(function() {
-          button.textContent = previous;
-        }, 1200);
-      });
-    });
-  </script>
 </body>
 </html>
